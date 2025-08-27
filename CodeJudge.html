@@ -1,0 +1,646 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI-Powered Multi-Language Judge</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Fira+Code:wght@400;500&display=swap" rel="stylesheet">
+    <!-- CodeMirror -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.15/codemirror.min.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.15/theme/material-darker.min.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.15/codemirror.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.15/mode/javascript/javascript.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.15/mode/python/python.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.15/mode/clike/clike.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.15/addon/edit/closebrackets.min.js"></script>
+    <!-- Markdown Parser & Syntax Highlighter -->
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/atom-one-dark.min.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+    <!-- Pyodide (Python via WebAssembly) -->
+    <script src="https://cdn.jsdelivr.net/pyodide/v0.25.0/full/pyodide.js"></script>
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #1a1a1a;
+            color: #e0e0e0;
+            overflow: hidden;
+        }
+        .CodeMirror { font-family: 'Fira Code', monospace; font-size: 14px; line-height: 21px; height: 100%; background-color: #1e1e1e; }
+        .CodeMirror-gutters { background-color: #252526 !important; border-right: 1px solid #3a3a3a; }
+        .custom-scrollbar::-webkit-scrollbar { width: 6px; }
+        .custom-scrollbar::-webkit-scrollbar-track { background: #2d2d2d; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background-color: #555; border-radius: 3px; }
+        .resizer { background-color: #3a3a3a; cursor: col-resize; width: 5px; height: 100%; z-index: 10; }
+        .tab-btn.active { border-color: #22c55e; color: white; }
+        .testcase-tab.active { background-color: #3a3a3a; color: white; }
+        .result-tab.active { border-bottom: 2px solid currentColor; padding-bottom: 0.5rem; margin-bottom: -2px; }
+        .autoresize-textarea { overflow-y: hidden; }
+        @media (max-width: 768px) {
+            main { flex-direction: column; }
+            .resizer { display: none; }
+            #left-panel, #right-panel { width: 100%; height: 100%; display: none; }
+            .mobile-active { display: flex !important; }
+            .mobile-nav { display: flex; }
+            #right-panel-bottom { height: 60%; }
+        }
+        #modal-content h1, #modal-content h2, #modal-content h3 { font-weight: 600; margin-top: 1.25rem; margin-bottom: 0.5rem; border-bottom: 1px solid #4a4a4a; padding-bottom: 0.25rem; }
+        #modal-content h1 { font-size: 1.5em; color: white; }
+        #modal-content h2 { font-size: 1.25em; color: #e0e0e0; }
+        #modal-content h3 { font-size: 1.1em; color: #cccccc; }
+        #modal-content code { background-color: #4a4a4a; padding: 0.1rem 0.3rem; border-radius: 4px; font-family: 'Fira Code', monospace; font-size: 0.9em; }
+        #modal-content pre { background-color: #1e1e1e; padding: 0.75rem; border-radius: 6px; margin: 0.5rem 0; white-space: pre-wrap; word-wrap: break-word; }
+        #modal-content pre code.hljs { padding: 0; background-color: transparent; }
+        #modal-content ul, #modal-content ol { margin-left: 1.5rem; margin-bottom: 1rem; }
+        #modal-content li { margin-bottom: 0.25rem; }
+        #modal-content strong { color: #6ee7b7; }
+        .example-pre { white-space: pre-wrap; word-wrap: break-word; }
+    </style>
+</head>
+<body class="flex flex-col h-screen">
+    <header class="bg-[#282828] text-white flex items-center justify-between px-4 py-2 flex-shrink-0">
+        <h1 id="problem-title-header" class="text-xl font-semibold text-gray-300"></h1>
+    </header>
+    <main class="flex flex-grow overflow-hidden relative">
+        <div id="left-panel" class="flex flex-col w-1/2 h-full bg-[#1e1e1e] p-6 custom-scrollbar overflow-y-auto">
+            <h2 id="problem-title" class="text-2xl font-bold text-gray-100 mb-4"></h2>
+            <div id="problem-description" class="text-sm text-gray-300 mb-6"></div>
+            <div id="problem-examples" class="space-y-4 mb-6"></div>
+            <div id="problem-constraints" class="mb-6"></div>
+            <div id="problem-followup" class="mb-6"></div>
+            <div id="problem-similar" class="mb-6"></div>
+            <div id="hint-section" class="bg-[#2d2d2d] rounded-md p-4 mb-6">
+                <h3 class="text-lg font-semibold mb-2 text-gray-200">Hints</h3>
+                <div id="hints-container" class="space-y-3"></div>
+                <button id="hint-btn" class="mt-4 w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold px-4 py-2 rounded-md text-sm">Unlock Hint</button>
+            </div>
+            <div id="ai-tools-section" class="bg-[#2d2d2d] rounded-md p-4">
+                <h3 class="text-lg font-semibold mb-3 text-gray-200">AI Assistants</h3>
+                <div class="space-y-2">
+                    <button id="edge-case-btn" class="w-full text-left bg-yellow-600/20 hover:bg-yellow-600/40 text-yellow-300 font-semibold px-4 py-2 rounded-md text-sm">Find Potential Edge Cases</button>
+                    <button id="review-btn" class="w-full text-left bg-purple-600/20 hover:bg-purple-600/40 text-purple-300 font-semibold px-4 py-2 rounded-md text-sm">Review My Code for Improvements</button>
+                    <button id="solution-btn" class="w-full text-left bg-teal-600/20 hover:bg-teal-600/40 text-teal-300 font-semibold px-4 py-2 rounded-md text-sm">Show Optimal Solution(s)</button>
+                </div>
+            </div>
+        </div>
+        <div id="resizer" class="resizer"></div>
+        <div id="right-panel" class="flex flex-col w-1/2 h-full bg-[#252526]">
+            <div class="flex-shrink-0 bg-[#282828] p-2 border-b border-gray-700 flex items-center gap-2">
+                <select id="language-select" class="bg-[#3c3c3c] border border-gray-600 rounded-md px-3 py-1.5 text-sm"></select>
+                <div id="loading-message" class="text-sm text-gray-400 hidden">Loading Python Environment...</div>
+            </div>
+            <div id="editor-container" class="flex-grow overflow-hidden"><textarea id="code-editor"></textarea></div>
+            <div id="right-panel-bottom" class="flex-shrink-0 flex flex-col h-2/5">
+                <div class="flex-shrink-0 bg-[#2d2d2d] border-t border-gray-700"><div class="flex">
+                    <button class="tab-btn active px-4 py-2 text-sm font-medium" data-tab="testcase">Testcase</button>
+                    <button class="tab-btn px-4 py-2 text-sm font-medium" data-tab="result">Result</button>
+                </div></div>
+                <div class="flex-grow bg-[#1e1e1e] overflow-y-auto custom-scrollbar p-3">
+                    <div id="testcase-content" class="tab-content h-full flex flex-col">
+                        <div id="testcase-tabs-container" class="flex-shrink-0 flex flex-wrap gap-2 mb-3"></div>
+                        <div id="testcase-input-container" class="flex-grow"></div>
+                    </div>
+                    <div id="result-content" class="tab-content h-full p-2 hidden">
+                        <div id="result-tabs-container" class="flex-shrink-0 flex flex-wrap gap-2 mb-3"></div>
+                        <div id="result-detail-container" class="flex-grow"></div>
+                    </div>
+                </div>
+                <div class="flex-shrink-0 bg-[#282828] p-2 flex justify-end items-center gap-3 border-t border-gray-700">
+                    <button id="run-button" class="bg-gray-600 hover:bg-gray-700 text-white font-semibold px-4 py-1.5 rounded-md text-sm">Run</button>
+                    <button id="submit-button" class="bg-green-600 hover:bg-green-700 text-white font-semibold px-4 py-1.5 rounded-md text-sm">Submit</button>
+                </div>
+            </div>
+        </div>
+    </main>
+    <nav id="mobile-nav" class="mobile-nav hidden bg-[#282828] border-t border-gray-700 w-full">
+        <button class="mobile-nav-btn flex-1 p-3 text-sm text-center font-medium text-green-400 border-t-2 border-green-400" data-view="problem">Problem</button>
+        <button class="mobile-nav-btn flex-1 p-3 text-sm text-center font-medium text-gray-400 border-t-2 border-transparent" data-view="code">Code</button>
+        <button class="mobile-nav-btn flex-1 p-3 text-sm text-center font-medium text-gray-400 border-t-2 border-transparent" data-view="test">Test/Result</button>
+    </nav>
+    <div id="gemini-modal" class="hidden fixed inset-0 bg-black bg-opacity-70 flex items-center justify-center z-50 p-4">
+        <div class="bg-[#2d2d2d] rounded-lg shadow-xl w-full max-w-2xl max-h-[80vh] flex flex-col">
+            <div class="flex justify-between items-center p-4 border-b border-gray-600">
+                <h3 id="modal-title" class="text-lg font-semibold text-white">Gemini AI</h3>
+                <button id="modal-close-btn" class="text-gray-400 hover:text-white">&times;</button>
+            </div>
+            <div id="modal-content" class="p-6 overflow-y-auto custom-scrollbar text-gray-300"></div>
+        </div>
+    </div>
+
+    <script id="executor-worker" type="text/worker">
+        self.onmessage = async (event) => {
+            const { wasmBinary, input } = event.data;
+            try {
+                let stdout = "";
+                const importObject = {
+                    env: {
+                        js_print: (n) => { stdout += n.toString() + "\n"; },
+                    },
+                };
+                const module = await WebAssembly.instantiate(wasmBinary, importObject);
+                const result = module.instance.exports.main();
+                self.postMessage({ result, stdout, error: null });
+            } catch (e) {
+                self.postMessage({ result: null, stdout: "", error: e.toString() });
+            }
+        };
+    </script>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', async () => {
+            const COMPILER_API_ENDPOINT = 'https://your-azure-function-app.azurewebsites.net/api/HttpTrigger1';
+
+            marked.setOptions({
+                highlight: function(code, lang) {
+                    const language = hljs.getLanguage(lang) ? lang : 'plaintext';
+                    return hljs.highlight(code, { language }).value;
+                }
+            });
+
+            async function getCompiledWasm(code, language, statusContainer) {
+                statusContainer.innerHTML = `<p class="text-gray-400">Compiling ${language} via cloud service...</p>`;
+                try {
+                    const response = await fetch(COMPILER_API_ENDPOINT, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ code, language })
+                    });
+                    if (!response.ok) {
+                        const errorData = await response.json();
+                        throw new Error(`Compilation Failed: ${errorData.error || 'Unknown error'}`);
+                    }
+                    return response.arrayBuffer();
+                } catch (e) {
+                    throw new Error(`Network or API Error: ${e.message}`);
+                }
+            }
+
+            function executeInWorker(wasmBinary) {
+                return new Promise((resolve, reject) => {
+                    const workerBlob = new Blob([document.getElementById('executor-worker').textContent], { type: 'application/javascript' });
+                    const workerUrl = URL.createObjectURL(workerBlob);
+                    const worker = new Worker(workerUrl);
+                    const timeout = setTimeout(() => {
+                        worker.terminate();
+                        reject(new Error('Time Limit Exceeded (2 seconds)'));
+                    }, 2000);
+                    worker.onmessage = (event) => {
+                        clearTimeout(timeout);
+                        worker.terminate();
+                        URL.revokeObjectURL(workerUrl);
+                        resolve(event.data);
+                    };
+                    worker.onerror = (error) => {
+                        clearTimeout(timeout);
+                        worker.terminate();
+                        URL.revokeObjectURL(workerUrl);
+                        reject(new Error(`Worker Error: ${error.message}`));
+                    };
+                    worker.postMessage({ wasmBinary, input: "" });
+                });
+            }
+
+            const judge = {
+                pyodide: null,
+                pyodideReadyPromise: null,
+                problems: {
+                    "two-sum": {
+                        title: "Two Sum",
+                        description: `<p class="mb-4">Given an array of integers <code>nums</code> and an integer <code>target</code>, return indices of the two numbers such that they add up to <code>target</code>.</p><p>You may assume that each input would have <strong>exactly one solution</strong>, and you may not use the <em>same</em> element twice.</p>`,
+                        examples: [
+                            { input: 'nums = [2,7,11,15], target = 9', output: '[0,1]', explanation: 'Because nums[0] + nums[1] == 9, we return [0, 1].' },
+                            { input: 'nums = [3,2,4], target = 6', output: '[1,2]', explanation: '' },
+                        ],
+                        constraints: [ '...' ],
+                        followUp: "Can you come up with an algorithm that is less than O(n<sup>2</sup>) time complexity?",
+                        similarQuestions: [ { title: "3Sum", link: "#" }, { title: "4Sum", link: "#" } ],
+                        inputParams: {
+                            javascript: ['nums', 'target'],
+                            python: ['nums', 'target'],
+                            c: ['nums', 'target'],
+                            cpp: ['nums', 'target'],
+                            java: ['nums', 'target'],
+                        },
+                        templates: {
+                            javascript: `/**\n * @param {number[]} nums\n * @param {number} target\n * @return {number[]}\n */\nfunction twoSum(nums, target) {\n    // Write your code here\n};`,
+                            python: `import json\ndef twoSum(nums: list[int], target: int) -> list[int]:\n    # Write your code here\n    pass`,
+                            c: `#include <stdio.h>\n#include <stdlib.h>\n\n/**\n * Note: The returned array must be malloced, assume caller calls free().\n */\nint* twoSum(int* nums, int numsSize, int target, int* returnSize){\n    // Write your solution here\n\n    *returnSize = 0;\n    return NULL;\n};`,
+                            cpp: `#include <vector>\n#include <unordered_map>\n\nclass Solution {\npublic:\n    std::vector<int> twoSum(std::vector<int>& nums, int target) {\n        // Write your solution here\n\n        return {};\n    }\n};`,
+                            java: `// Java execution will be sent to the backend compiler.\nimport java.util.HashMap;\nimport java.util.Map;\n\nclass Solution {\n    public int[] twoSum(int[] nums, int target) {\n        // Write your solution here\n\n        return new int[0];\n    }\n}`,
+                        },
+                        solutionCode: {
+                            javascript: `function twoSum(nums, target) { const map = new Map(); for (let i = 0; i < nums.length; i++) { const complement = target - nums[i]; if (map.has(complement)) { return [map.get(complement), i]; } map.set(nums[i], i); } return []; };`,
+                            python: `import json\ndef twoSum(nums, target): \n    num_map = {}\n    for i, num in enumerate(nums):\n        complement = target - num\n        if complement in num_map:\n            return [num_map[complement], i]\n        num_map[num] = i\n    return []`,
+                            c: `#include <stdio.h>\n#include <stdlib.h>\n\nint* twoSum(int* nums, int numsSize, int target, int* returnSize){\n    for (int i = 0; i < numsSize; i++) {\n        for (int j = i + 1; j < numsSize; j++) {\n            if (nums[i] + nums[j] == target) {\n                int* result = (int*)malloc(2 * sizeof(int));\n                result[0] = i;\n                result[1] = j;\n                *returnSize = 2;\n                return result;\n            }\n        }\n    }\n    *returnSize = 0;\n    return NULL;\n}`,
+                            cpp: `#include <vector>\n#include <unordered_map>\n\nclass Solution {\npublic:\n    std::vector<int> twoSum(std::vector<int>& nums, int target) {\n        std::unordered_map<int, int> num_map;\n        for (int i = 0; i < nums.size(); i++) {\n            int complement = target - nums[i];\n            if (num_map.count(complement)) {\n                return {num_map[complement], i};\n            }\n            num_map[nums[i]] = i;\n        }\n        return {};\n    }\n};`,
+                            java: `import java.util.HashMap;\nimport java.util.Map;\n\nclass Solution {\n    public int[] twoSum(int[] nums, int target) {\n        Map<Integer, Integer> numMap = new HashMap<>();\n        for (int i = 0; i < nums.length; i++) {\n            int complement = target - nums[i];\n            if (numMap.containsKey(complement)) {\n                return new int[] { numMap.get(complement), i };\n            }\n            numMap.put(nums[i], i);\n        }\n        return new int[0];\n    }\n}`,
+                        },
+                        driverCode: {
+                             javascript: (code, testInput) => {
+                                const TIME_LIMIT = 2000;
+                                const executionPromise = new Promise((resolve) => {
+                                    let result, error, stdout = '';
+                                    const originalLog = console.log;
+                                    console.log = (...args) => { stdout += args.map(a => typeof a === 'object' ? JSON.stringify(a) : a).join(' ') + '\n'; };
+                                    try {
+                                        new Function(code);
+                                        eval(code);
+                                        const params = testInput.split('\n').map(JSON.parse);
+                                        if (typeof twoSum === 'function') {
+                                            result = twoSum(...params);
+                                            if (Array.isArray(result)) { result.sort((a, b) => a - b); }
+                                        } else { error = 'Runtime Error: The function "twoSum" was not found.'; }
+                                    } catch (e) { error = (e instanceof SyntaxError ? 'Syntax Error: ' : 'Runtime Error: ') + e.message; }
+                                    finally { console.log = originalLog; resolve({ result, error, stdout }); }
+                                });
+                                const timeoutPromise = new Promise((resolve) => { setTimeout(() => { resolve({ result: null, error: 'Time Limit Exceeded', stdout: '' }); }, TIME_LIMIT); });
+                                return Promise.race([executionPromise, timeoutPromise]);
+                             },
+                             python: async (code, testInput) => {
+                                const TIME_LIMIT = 2000;
+                                const executionPromise = new Promise(async (resolve) => {
+                                    let result, error, stdout = '';
+                                    try {
+                                        await judge.pyodideReadyPromise;
+                                        judge.pyodide.runPython(`import sys, io; sys.stdout = io.StringIO(); sys.stderr = io.StringIO()`);
+                                        const params = testInput.split('\n');
+                                        const wrappedCode = `import json\nimport traceback\n${code}\n_judge_return_value = None\ntry:\n    nums_param = json.loads('''${params[0]}''')\n    target_param = json.loads('''${params[1]}''')\n    if 'twoSum' not in globals(): raise NameError("Function 'twoSum' not defined.")\n    _judge_return_value = twoSum(nums_param, target_param)\n    if isinstance(_judge_return_value, list): _judge_return_value.sort()\nexcept Exception as e:\n    sys.stderr.write(traceback.format_exc())`;
+                                        await judge.pyodide.runPythonAsync(wrappedCode);
+                                        stdout = judge.pyodide.globals.get('sys').stdout.getvalue().trim();
+                                        error = judge.pyodide.globals.get('sys').stderr.getvalue().trim();
+                                        if (error) { error = error.includes('SyntaxError') ? `Syntax Error: ${error.split('\n').slice(-2).join('\n')}` : `Runtime Error:\n${error}`; }
+                                        const pyResult = judge.pyodide.globals.get('_judge_return_value');
+                                        if (pyResult !== undefined && pyResult !== null) { result = pyResult.toJs({ dict_converter: Object.fromEntries }); }
+                                    } catch (e) { const msg = e.message || e.toString(); error = msg.includes('SyntaxError') ? `Syntax Error: ${msg.split('\n').pop()}` : `Execution Error: ${msg}`; }
+                                    resolve({ result, error, stdout });
+                                });
+                                const timeoutPromise = new Promise((resolve) => { setTimeout(() => { resolve({ result: null, error: 'Time Limit Exceeded', stdout: '' }); }, TIME_LIMIT); });
+                                return Promise.race([executionPromise, timeoutPromise]);
+                             },
+                        },
+                        testCases: [], hints: [], optimalSolutions: null
+                    }
+                },
+                run: async (problemId, userCode, testInput, lang) => {
+                    const problem = judge.problems[problemId];
+                    const statusContainer = document.getElementById('result-tabs-container');
+
+                    if (lang === 'javascript' || lang === 'python') {
+                        const driver = problem.driverCode[lang];
+                        const solutionExecution = await driver(problem.solutionCode[lang], testInput);
+                        const userExecution = await driver(userCode, testInput);
+                        if (userExecution.error) {
+                            let verdict = 'Runtime Error';
+                            if (userExecution.error.startsWith('Syntax Error')) verdict = 'Syntax Error';
+                            if (userExecution.error.startsWith('Time Limit Exceeded')) verdict = 'Time Limit Exceeded';
+                            return { verdict, input: testInput, yourOutput: null, expectedOutput: solutionExecution.result, yourStdout: userExecution.stdout, error: userExecution.error };
+                        }
+                        const passed = JSON.stringify(userExecution.result) === JSON.stringify(solutionExecution.result);
+                        return { verdict: passed ? 'Passed' : 'Wrong Answer', input: testInput, yourOutput: userExecution.result, expectedOutput: solutionExecution.result, yourStdout: userExecution.stdout, error: null };
+                    }
+
+                    if (lang === 'c' || lang === 'cpp' || lang === 'java') {
+                        try {
+                            const params = testInput.split('\n').map(JSON.parse);
+                            const nums = JSON.stringify(params[0]);
+                            const target = params[1];
+
+                            const wrapCode = (codeToWrap) => {
+                                if (lang === 'cpp') {
+                                    return `#include <vector>\n#include <string>\n#include <unordered_map>\n\nextern "C" void js_print(int n);\n\n${codeToWrap}\n\nint main() {\n    Solution sol;\n    std::vector<int> nums = ${nums};\n    int target = ${target};\n    std::vector<int> result = sol.twoSum(nums, target);\n    for (int val : result) { js_print(val); }\n    return 0;\n}`;
+                                }
+                                if (lang === 'c') {
+                                    return `#include <stdio.h>\n#include <stdlib.h>\n\nextern void js_print(int n);\n\n${codeToWrap}\n\nint main() {\n    int nums[] = ${nums.replace('[', '{').replace(']', '}')};\n    int numsSize = sizeof(nums) / sizeof(nums[0]);\n    int target = ${target};\n    int returnSize = 0;\n    int* result = twoSum(nums, numsSize, target, &returnSize);\n    if (result != NULL) {\n        for (int i = 0; i < returnSize; i++) { js_print(result[i]); }\n        free(result);\n    }\n    return 0;\n}`;
+                                }
+                                return codeToWrap; // Placeholder for Java wrapper
+                            };
+
+                            const userFullCode = wrapCode(userCode);
+                            const solutionFullCode = wrapCode(problem.solutionCode[lang]);
+
+                            const [userWasm, solutionWasm] = await Promise.all([
+                                getCompiledWasm(userFullCode, lang, statusContainer),
+                                getCompiledWasm(solutionFullCode, lang, statusContainer)
+                            ]);
+
+                            statusContainer.innerHTML = `<p class="text-gray-400">Executing code...</p>`;
+                            const [userExecution, solutionExecution] = await Promise.all([
+                                executeInWorker(userWasm),
+                                executeInWorker(solutionWasm)
+                            ]);
+
+                            if (userExecution.error) {
+                                return { verdict: 'Runtime Error', input: testInput, error: userExecution.error };
+                            }
+
+                            const passed = userExecution.stdout === solutionExecution.stdout;
+                            return { verdict: passed ? 'Passed' : 'Wrong Answer', input: testInput, yourOutput: userExecution.result, expectedOutput: solutionExecution.result, yourStdout: userExecution.stdout.trim(), expectedStdout: solutionExecution.stdout.trim(), error: null };
+
+                        } catch (e) {
+                            let verdict = 'Compilation Error';
+                            if (e.message.includes('Time Limit Exceeded')) verdict = 'Time Limit Exceeded';
+                            if (e.message.includes('Worker Error')) verdict = 'Runtime Error';
+                            return { verdict, input: testInput, error: e.message };
+                        }
+                    }
+                },
+                submit: async (problemId, userCode, lang) => {
+                    const problem = judge.problems[problemId];
+                    const officialTestCases = [
+                        { input: {nums: "[2,7,11,15]", target: "9"} },
+                        { input: {nums: "[3,2,4]", target: "6"} },
+                        { input: {nums: "[3,3]", target: "6"} },
+                        { input: {nums: "[-1,-2,-3,-4,-5]", target: "-8"} },
+                    ];
+                    const results = [];
+                    for (const testCase of officialTestCases) {
+                        const combinedInput = Object.values(testCase.input).join('\n');
+                        const result = await judge.run(problemId, userCode, combinedInput, lang);
+                        results.push({ ...result, input: combinedInput, testCaseId: results.length + 1 });
+                    }
+                    const allPassed = results.every(res => res.verdict === 'Passed');
+                    return { verdict: allPassed ? 'Accepted' : 'Wrong Answer', results };
+                }
+            };
+            
+            const editor = CodeMirror.fromTextArea(document.getElementById('code-editor'), { lineNumbers: true, mode: 'javascript', theme: 'material-darker', autoCloseBrackets: true });
+            let currentProblemId = "two-sum";
+            let currentLang = "javascript";
+            
+            const leftPanel = document.getElementById('left-panel');
+            const rightPanel = document.getElementById('right-panel');
+            const mobileNav = document.getElementById('mobile-nav');
+            const geminiModal = document.getElementById('gemini-modal');
+            const modalTitle = document.getElementById('modal-title');
+            const modalContent = document.getElementById('modal-content');
+            const hintBtn = document.getElementById('hint-btn');
+            const hintsContainer = document.getElementById('hints-container');
+            const languageSelect = document.getElementById('language-select');
+            const loadingMessage = document.getElementById('loading-message');
+
+            const initPyodide = async () => {
+                 loadingMessage.classList.remove('hidden');
+                 judge.pyodide = await loadPyodide({ indexURL: "https://cdn.jsdelivr.net/pyodide/v0.25.0/full/" });
+                 loadingMessage.classList.add('hidden');
+            };
+            judge.pyodideReadyPromise = initPyodide();
+            
+            const callGemini = async (prompt) => {
+                const apiKey = "";
+                const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-05-20:generateContent?key=${apiKey}`;
+                try {
+                    const response = await fetch(apiUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }) });
+                    if (!response.ok) throw new Error(`API Error: ${response.statusText}`);
+                    const result = await response.json();
+                    return result.candidates[0].content.parts[0].text;
+                } catch (error) {
+                    console.error("Gemini API call failed:", error);
+                    return `Error: Could not get a response. ${error.message}`;
+                }
+            };
+
+            const showModalWithResponse = async (title, prompt) => {
+                modalTitle.textContent = title;
+                geminiModal.classList.remove('hidden');
+                modalContent.innerHTML = '<div class="flex justify-center items-center h-full"><div class="animate-spin rounded-full h-12 w-12 border-b-2 border-green-400"></div></div>';
+                const responseText = await callGemini(prompt);
+                modalContent.innerHTML = marked.parse(responseText);
+            };
+
+            const getNextHint = async () => {
+                const problem = judge.problems[currentProblemId];
+                hintBtn.disabled = true;
+                hintBtn.textContent = 'Generating...';
+                const previousHints = problem.hints.map((h, i) => `Hint ${i+1}: ${h}`).join('\n');
+                const prompt = `You are a programming tutor. Based on the following problem and the hints already provided, generate the next logical hint...`;
+                const newHintText = await callGemini(prompt);
+                problem.hints.push(newHintText);
+                renderHints();
+                hintBtn.disabled = false;
+            };
+
+            const renderHints = () => {
+                const problem = judge.problems[currentProblemId];
+                hintsContainer.innerHTML = problem.hints.map((hint, i) => `<div class="text-sm text-gray-300 border-l-2 border-blue-400 pl-3"><p><strong>Hint ${i + 1}:</strong> ${hint}</p></div>`).join('');
+                hintBtn.style.display = problem.hints.length >= 3 ? 'none' : 'block';
+                hintBtn.textContent = problem.hints.length === 0 ? 'Unlock Hint' : 'Unlock Next Hint';
+            };
+            
+            document.getElementById('solution-btn').addEventListener('click', () => showModalWithResponse("Optimal Solution(s)", "Provide optimal solutions..."));
+            document.getElementById('review-btn').addEventListener('click', () => showModalWithResponse("Code Review", "Review this code..."));
+            document.getElementById('edge-case-btn').addEventListener('click', () => showModalWithResponse("Find Edge Cases", "Find edge cases for this problem..."));
+            hintBtn.addEventListener('click', getNextHint);
+            document.getElementById('modal-close-btn').addEventListener('click', () => geminiModal.classList.add('hidden'));
+            
+            const autoResizeTextarea = (element) => { if (element) { element.style.height = 'auto'; element.style.height = (element.scrollHeight) + 'px'; } };
+
+            const loadProblem = (problemId, lang = 'javascript') => {
+                const problem = judge.problems[problemId];
+                if (!problem.initialTestCases) {
+                    problem.initialTestCases = JSON.parse(JSON.stringify([
+                        { input: {nums: "[2,7,11,15]", target: "9"} },
+                        { input: {nums: "[3,2,4]", target: "6"} },
+                        { input: {nums: "[3,3]", target: "6"} },
+                    ]));
+                }
+                problem.testCases = JSON.parse(JSON.stringify(problem.initialTestCases));
+                problem.hints = [];
+                problem.optimalSolutions = null;
+                document.getElementById('problem-title-header').textContent = problem.title;
+                document.getElementById('problem-title').textContent = problem.title;
+                document.getElementById('problem-description').innerHTML = problem.description;
+                document.getElementById('problem-examples').innerHTML = problem.examples.map((ex, i) => `<div class="bg-[#2d2d2d] rounded-md p-4"><p class="text-sm font-medium text-gray-200 mb-2">Example ${i + 1}:</p><div class="text-xs text-gray-300 bg-gray-900/50 p-3 rounded"><p class="font-semibold text-gray-400">Input:</p><pre class="mt-1 example-pre"><code>${ex.input}</code></pre><p class="font-semibold text-gray-400 mt-2">Output:</p><pre class="mt-1 example-pre"><code>${ex.output}</code></pre></div>${ex.explanation ? `<p class="text-xs text-gray-400 mt-2"><strong>Explanation:</strong> ${ex.explanation}</p>` : ''}</div>`).join('');
+                document.getElementById('problem-constraints').innerHTML = `<h3 class="text-lg font-semibold mb-2 text-gray-200">Constraints</h3><ul class="list-disc list-inside text-sm text-gray-300 space-y-1">${problem.constraints.map(c => `<li>${c}</li>`).join('')}</ul>`;
+                const followUpHTML = `<h3 class="text-lg font-semibold mb-2 mt-4 text-gray-200">Follow-up</h3><div class="flex items-center gap-4"><p class="text-sm text-gray-300">${problem.followUp}</p><button id="followup-btn" class="text-xs bg-blue-600/50 hover:bg-blue-600/80 text-blue-200 px-2 py-1 rounded-md flex-shrink-0">Answer this</button></div>`;
+                document.getElementById('problem-followup').innerHTML = followUpHTML;
+                document.getElementById('problem-similar').innerHTML = `<h3 class="text-lg font-semibold mb-2 mt-4 text-gray-200">Similar Questions</h3><div class="flex flex-wrap gap-2">${problem.similarQuestions.map(q => `<a href="${q.link}" class="text-sm bg-gray-700 hover:bg-gray-600 text-blue-300 px-2 py-1 rounded-md">${q.title}</a>`).join('')}</div>`;
+                document.getElementById('followup-btn').addEventListener('click', () => { showModalWithResponse("Follow-up Answer", `...`); });
+                languageSelect.innerHTML = `<option value="javascript">JavaScript</option><option value="python">Python</option><option value="c">C</option><option value="cpp">C++</option><option value="java">Java</option>`;
+                languageSelect.value = lang;
+                editor.setOption('mode', { javascript: 'javascript', python: 'python', c: 'text/x-csrc', cpp: 'text/x-c++src', java: 'text/x-java' }[lang]);
+                editor.setValue(problem.templates[lang]);
+                renderTestcaseTabs();
+                showTestCaseInput(0);
+                renderHints();
+            };
+
+            const switchLanguage = (lang) => {
+                currentLang = lang;
+                const problem = judge.problems[currentProblemId];
+                editor.setOption('mode', { javascript: 'javascript', python: 'python', c: 'text/x-csrc', cpp: 'text/x-c++src', java: 'text/x-java' }[lang]);
+                editor.setValue(problem.templates[lang]);
+                renderTestcaseTabs();
+                showTestCaseInput(0);
+            };
+
+            languageSelect.addEventListener('change', (e) => switchLanguage(e.target.value));
+
+            const renderTestcaseTabs = () => {
+                const problem = judge.problems[currentProblemId];
+                const tabsContainer = document.getElementById('testcase-tabs-container');
+                let tabsHTML = problem.testCases.map((_, i) => `<div class="relative group"><button class="testcase-tab text-sm pl-3 pr-6 py-1 rounded-md bg-gray-700 text-gray-300" data-index="${i}">Case ${i + 1}</button><button class="remove-case-btn absolute top-1/2 right-1 -translate-y-1/2 text-gray-400 hover:text-white hidden group-hover:block" data-index="${i}">&times;</button></div>`).join('');
+                tabsHTML += `<button id="add-case-btn" class="text-sm px-3 py-1 rounded-md bg-green-600 hover:bg-green-700 text-white font-bold">+</button>`;
+                tabsContainer.innerHTML = tabsHTML;
+                tabsContainer.querySelectorAll('.testcase-tab').forEach(tab => tab.addEventListener('click', (e) => showTestCaseInput(parseInt(e.target.dataset.index))));
+                tabsContainer.querySelectorAll('.remove-case-btn').forEach(btn => btn.addEventListener('click', (e) => removeTestCase(parseInt(e.target.dataset.index))));
+                document.getElementById('add-case-btn').addEventListener('click', addCustomTestCase);
+            };
+
+            const removeTestCase = (index) => {
+                const problem = judge.problems[currentProblemId];
+                problem.testCases.splice(index, 1);
+                renderTestcaseTabs();
+                const newIndexToShow = Math.min(index, problem.testCases.length - 1);
+                if (newIndexToShow >= 0) { showTestCaseInput(newIndexToShow); } else { document.getElementById('testcase-input-container').innerHTML = '<p class="text-gray-500 text-sm">Add a test case to begin.</p>'; }
+            };
+
+            const addCustomTestCase = () => {
+                const problem = judge.problems[currentProblemId];
+                const newIndex = problem.testCases.length;
+                const newCase = { input: {} };
+                problem.inputParams[currentLang].forEach(p => newCase.input[p] = "");
+                problem.testCases.push(newCase);
+                renderTestcaseTabs();
+                showTestCaseInput(newIndex);
+            };
+
+            const showTestCaseInput = (index) => {
+                const problem = judge.problems[currentProblemId];
+                const inputContainer = document.getElementById('testcase-input-container');
+                const testCase = problem.testCases[index];
+                if (!testCase) return;
+                let inputHTML = problem.inputParams[currentLang].map(param => `<div><label class="text-xs text-gray-400 font-medium mb-1 block">${param}:</label><textarea data-param="${param}" class="autoresize-textarea w-full bg-gray-800 text-gray-300 font-mono text-sm p-2 border border-gray-600 rounded-md resize-none">${testCase.input[param]}</textarea></div>`).join('');
+                inputContainer.innerHTML = `<div class="space-y-3">${inputHTML}</div>`;
+                const textareas = inputContainer.querySelectorAll('textarea');
+                textareas.forEach(area => {
+                    autoResizeTextarea(area);
+                    area.addEventListener('input', () => { testCase.input[area.dataset.param] = area.value; autoResizeTextarea(area); });
+                });
+                document.querySelectorAll('.testcase-tab').forEach((tab, i) => tab.classList.toggle('active', i === index));
+            };
+            
+            const showResultDetail = (index) => {
+                const detailContainer = document.getElementById('result-detail-container');
+                const problem = judge.problems[currentProblemId];
+                const result = problem.currentRunResults[index];
+                let errorHTML = '';
+                if (result.error) { errorHTML = `<div><p class="text-gray-400 mb-1">${result.verdict}:</p><pre class="bg-red-900/50 text-red-300 p-3 rounded whitespace-pre-wrap">${result.error}</pre></div>`; }
+                const html = `<div class="space-y-4 text-sm font-mono">${errorHTML}<div><p class="text-gray-400 mb-1">Input:</p><pre class="bg-gray-800 p-3 rounded">${result.input.replace(/\\n/g, '\n')}</pre></div><div><p class="text-gray-400 mb-1">Your Output:</p><pre class="bg-gray-800 p-3 rounded">${result.yourOutput !== null ? JSON.stringify(result.yourOutput) : '(no output)'}</pre></div><div><p class="text-gray-400 mb-1">Expected Output:</p><pre class="bg-gray-800 p-3 rounded">${result.expectedOutput !== null ? JSON.stringify(result.expectedOutput) : '(not executed)'}</pre></div><div><p class="text-gray-400 mb-1">Stdout:</p><pre class="bg-gray-800 p-3 rounded whitespace-pre-wrap">${result.yourStdout ? result.yourStdout.trim() : '(none)'}</pre></div></div>`;
+                detailContainer.innerHTML = html;
+                document.querySelectorAll('.result-tab').forEach((tab, i) => tab.classList.toggle('active', i === index));
+            };
+
+            const renderMultiCaseResults = (results) => {
+                const problem = judge.problems[currentProblemId];
+                problem.currentRunResults = results;
+                const tabsContainer = document.getElementById('result-tabs-container');
+                const tabsHTML = results.map((result, i) => {
+                    let statusClass = '';
+                    switch(result.verdict) {
+                        case 'Passed': statusClass = 'bg-green-600/20 text-green-300'; break;
+                        case 'Wrong Answer': statusClass = 'bg-red-600/20 text-red-300'; break;
+                        case 'Time Limit Exceeded': statusClass = 'bg-yellow-600/20 text-yellow-300'; break;
+                        default: statusClass = 'bg-purple-600/20 text-purple-300'; break;
+                    }
+                    return `<button class="result-tab text-sm px-3 py-1 rounded-md font-medium ${statusClass}" data-index="${i}">Case ${i + 1}: ${result.verdict}</button>`;
+                }).join('');
+                tabsContainer.innerHTML = tabsHTML;
+                tabsContainer.querySelectorAll('.result-tab').forEach(tab => tab.addEventListener('click', (e) => showResultDetail(parseInt(e.target.dataset.index))));
+                if (results.length > 0) { showResultDetail(0); }
+            };
+            
+            const renderSubmitResults = (results) => {
+                 const tabsContainer = document.getElementById('result-tabs-container');
+                 const detailContainer = document.getElementById('result-detail-container');
+                 const allPassed = results.every(res => res.verdict === 'Passed');
+                 const verdictMessage = allPassed ? '<h3 class="font-bold text-lg mb-4 text-green-400">Accepted! 🎉</h3>' : '<h3 class="font-bold text-lg mb-4 text-red-400">Wrong Answer</h3>';
+                 const summaryHTML = results.map(res => {
+                     const statusColor = res.verdict === 'Passed' ? 'text-green-400' : 'text-red-400';
+                     const icon = res.verdict === 'Passed' ? '✅' : '❌';
+                     return `<div class="bg-gray-800 p-4 rounded-md mb-3"><h4 class="font-semibold ${statusColor}">${icon} Test Case ${res.testCaseId}: ${res.verdict}</h4>${res.error ? `<pre class="mt-2 text-xs bg-red-900/50 text-red-300 p-2 rounded whitespace-pre-wrap">${res.error}</pre>` : ''}</div>`;
+                 }).join('');
+                 tabsContainer.innerHTML = verdictMessage;
+                 detailContainer.innerHTML = `<div class="space-y-2">${summaryHTML}</div>`;
+            }
+
+            document.getElementById('run-button').addEventListener('click', async () => {
+                showTab('result');
+                const problem = judge.problems[currentProblemId];
+                const userCode = editor.getValue();
+                const allResults = [];
+                document.getElementById('result-tabs-container').innerHTML = '<p class="text-gray-400">Running test cases...</p>';
+                document.getElementById('result-detail-container').innerHTML = '';
+                for (let i = 0; i < problem.testCases.length; i++) {
+                    const testCase = problem.testCases[i];
+                    const combinedInput = problem.inputParams[currentLang].map(param => testCase.input[param]).join('\n');
+                    const result = await judge.run(currentProblemId, userCode, combinedInput, currentLang);
+                    allResults.push(result);
+                }
+                renderMultiCaseResults(allResults);
+            });
+
+            document.getElementById('submit-button').addEventListener('click', async () => {
+                showTab('result');
+                document.getElementById('result-tabs-container').innerHTML = '<p class="text-gray-400">Submitting and running official test cases...</p>';
+                document.getElementById('result-detail-container').innerHTML = '';
+                const submitResult = await judge.submit(currentProblemId, editor.getValue(), currentLang);
+                renderSubmitResults(submitResult.results);
+            });
+
+            const tabs = document.querySelectorAll('.tab-btn');
+            const showTab = (tabId) => {
+                tabs.forEach(tab => tab.classList.toggle('active', tab.dataset.tab === tabId));
+                document.querySelectorAll('.tab-content').forEach(content => content.classList.toggle('hidden', content.id !== `${tabId}-content`));
+            };
+            tabs.forEach(tab => tab.addEventListener('click', () => showTab(tab.dataset.tab)));
+
+            const resizer = document.getElementById('resizer');
+            resizer.addEventListener('mousedown', () => {
+                document.addEventListener('mousemove', handleMouseMove);
+                document.addEventListener('mouseup', () => document.removeEventListener('mousemove', handleMouseMove));
+            });
+            const handleMouseMove = (e) => {
+                const newLeftWidth = (e.clientX / window.innerWidth) * 100;
+                if (newLeftWidth > 20 && newLeftWidth < 80) {
+                    leftPanel.style.width = `${newLeftWidth}%`;
+                    rightPanel.style.width = `${100 - newLeftWidth}%`;
+                    editor.refresh();
+                }
+            };
+
+            const mobileNavButtons = document.querySelectorAll('.mobile-nav-btn');
+            let currentMobileView = 'problem';
+            const showMobileView = (view) => {
+                currentMobileView = view;
+                leftPanel.classList.toggle('mobile-active', view === 'problem');
+                rightPanel.classList.toggle('mobile-active', view !== 'problem');
+                if (view !== 'problem') {
+                    const bottomPanel = document.getElementById('right-panel-bottom');
+                    const editorContainer = document.getElementById('editor-container');
+                    if (view === 'code') { bottomPanel.style.display = 'none'; editorContainer.style.display = 'flex'; }
+                    else { bottomPanel.style.display = 'flex'; editorContainer.style.display = 'none'; requestAnimationFrame(() => { const textareas = document.getElementById('testcase-input-container').querySelectorAll('textarea'); textareas.forEach(autoResizeTextarea); }); }
+                    setTimeout(() => editor.refresh(), 1);
+                }
+                mobileNavButtons.forEach(btn => {
+                    const isActive = btn.dataset.view === view;
+                    btn.classList.toggle('text-green-400', isActive);
+                    btn.classList.toggle('border-green-400', isActive);
+                    btn.classList.toggle('text-gray-400', !isActive);
+                    btn.classList.toggle('border-transparent', !isActive);
+                });
+            };
+
+            mobileNavButtons.forEach(btn => btn.addEventListener('click', () => showMobileView(btn.dataset.view)));
+
+            const checkMobile = () => {
+                if (window.innerWidth <= 768) { mobileNav.classList.remove('hidden'); showMobileView(currentMobileView); }
+                else { mobileNav.classList.add('hidden'); leftPanel.style.display = 'flex'; rightPanel.style.display = 'flex'; document.getElementById('right-panel-bottom').style.display = 'flex'; document.getElementById('editor-container').style.display = 'flex'; }
+            };
+            window.addEventListener('resize', checkMobile);
+            checkMobile();
+            loadProblem(currentProblemId);
+        });
+    </script>
+</body>
+</html>
