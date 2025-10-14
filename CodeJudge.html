@@ -14,12 +14,12 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.15/mode/python/python.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.15/mode/clike/clike.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.15/addon/edit/closebrackets.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.15/keymap/default.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.15/addon/edit/matchbrackets.min.js"></script>
     <!-- Markdown Parser & Syntax Highlighter -->
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/atom-one-dark.min.css">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
-    <!-- Pyodide (Python via WebAssembly) -->
-    <script src="https://cdn.jsdelivr.net/pyodide/v0.25.0/full/pyodide.js"></script>
     <style>
         body {
             font-family: 'Inter', sans-serif;
@@ -88,9 +88,19 @@
         <div id="right-panel" class="flex flex-col w-1/2 h-full bg-[#252526]">
             <div class="flex-shrink-0 bg-[#282828] p-2 border-b border-gray-700 flex items-center gap-2">
                 <select id="language-select" class="bg-[#3c3c3c] border border-gray-600 rounded-md px-3 py-1.5 text-sm"></select>
-                <div id="loading-message" class="text-sm text-gray-400 hidden">Loading Python Environment...</div>
+                <div id="loading-message" class="text-sm text-gray-400 hidden"></div>
             </div>
-            <div id="editor-container" class="flex-grow overflow-hidden"><textarea id="code-editor"></textarea></div>
+            <div id="editor-container" class="flex-grow overflow-hidden relative">
+                <textarea id="code-editor"></textarea>
+            </div>
+            <div id="action-bar" class="flex-shrink-0 bg-[#282828] p-2 flex justify-end items-center gap-3 border-t border-gray-700">
+                <button id="reset-button" class="bg-yellow-600 hover:bg-yellow-700 text-white font-semibold px-4 py-1.5 rounded-md text-sm flex items-center gap-2">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-arrow-counterclockwise" viewBox="0 0 16 16"><path fill-rule="evenodd" d="M8 3a5 5 0 1 1-4.546 2.914.5.5 0 0 0-.908-.417A6 6 0 1 0 8 2v1z"/><path d="M8 4.466V.534a.25.25 0 0 0-.41-.192L5.23 2.308a.25.25 0 0 0 0 .384l2.36 1.966A.25.25 0 0 0 8 4.466z"/></svg>
+                    Reset
+                </button>
+                <button id="run-button" class="bg-gray-600 hover:bg-gray-700 text-white font-semibold px-4 py-1.5 rounded-md text-sm">Run</button>
+                <button id="submit-button" class="bg-green-600 hover:bg-green-700 text-white font-semibold px-4 py-1.5 rounded-md text-sm">Submit</button>
+            </div>
             <div id="right-panel-bottom" class="flex-shrink-0 flex flex-col h-2/5">
                 <div class="flex-shrink-0 bg-[#2d2d2d] border-t border-gray-700"><div class="flex">
                     <button class="tab-btn active px-4 py-2 text-sm font-medium" data-tab="testcase">Testcase</button>
@@ -105,10 +115,6 @@
                         <div id="result-tabs-container" class="flex-shrink-0 flex flex-wrap gap-2 mb-3"></div>
                         <div id="result-detail-container" class="flex-grow"></div>
                     </div>
-                </div>
-                <div class="flex-shrink-0 bg-[#282828] p-2 flex justify-end items-center gap-3 border-t border-gray-700">
-                    <button id="run-button" class="bg-gray-600 hover:bg-gray-700 text-white font-semibold px-4 py-1.5 rounded-md text-sm">Run</button>
-                    <button id="submit-button" class="bg-green-600 hover:bg-green-700 text-white font-semibold px-4 py-1.5 rounded-md text-sm">Submit</button>
                 </div>
             </div>
         </div>
@@ -130,7 +136,7 @@
 
     <script id="executor-worker" type="text/worker">
         self.onmessage = async (event) => {
-            const { wasmBinary, input } = event.data;
+            const { wasmBinary } = event.data;
             try {
                 let stdout = "";
                 const importObject = {
@@ -143,6 +149,68 @@
                 self.postMessage({ result, stdout, error: null });
             } catch (e) {
                 self.postMessage({ result: null, stdout: "", error: e.toString() });
+            }
+        };
+    </script>
+
+    <script id="code-runner-worker" type="text/worker">
+        let pyodide = null;
+        importScripts("https://cdn.jsdelivr.net/pyodide/v0.25.0/full/pyodide.js");
+
+        async function initPyodide() {
+            if (pyodide) return true;
+            self.postMessage({ status: 'loading_pyodide' });
+            pyodide = await loadPyodide({
+                indexURL: "https://cdn.jsdelivr.net/pyodide/v0.25.0/full/"
+            });
+            self.postMessage({ status: 'pyodide_ready' });
+            return true;
+        }
+
+        self.onmessage = async (event) => {
+            const { lang, code, testInput, execId } = event.data;
+            
+            if (event.data.action === 'init') {
+                if (lang === 'python') await initPyodide();
+                return;
+            }
+
+            if (lang === 'python') {
+                await initPyodide();
+                let result, error, stdout = '';
+                try {
+                    pyodide.runPython(`import sys, io; sys.stdout = io.StringIO(); sys.stderr = io.StringIO()`);
+                    const params = testInput.split('\n');
+                    const wrappedCode = `import json\nimport traceback\n${code}\n_judge_return_value = None\ntry:\n    nums_param = json.loads('''${params[0]}''')\n    target_param = json.loads('''${params[1]}''')\n    if 'twoSum' not in globals(): raise NameError("Function 'twoSum' not defined.")\n    _judge_return_value = twoSum(nums_param, target_param)\n    if isinstance(_judge_return_value, list): _judge_return_value.sort()\nexcept Exception as e:\n    sys.stderr.write(traceback.format_exc())`;
+                    await pyodide.runPythonAsync(wrappedCode);
+                    stdout = pyodide.globals.get('sys').stdout.getvalue();
+                    error = pyodide.globals.get('sys').stderr.getvalue();
+                    if (error) { error = error.includes('SyntaxError') ? `Syntax Error: ${error.split('\n').slice(-2).join('\n')}` : `Runtime Error:\n${error}`; }
+                    const pyResult = pyodide.globals.get('_judge_return_value');
+                    if (pyResult !== undefined && pyResult !== null) { result = pyResult.toJs({ dict_converter: Object.fromEntries }); }
+                } catch (e) {
+                    const msg = e.message || e.toString();
+                    error = msg.includes('SyntaxError') ? `Syntax Error: ${msg.split('\n').pop()}` : `Execution Error: ${msg}`;
+                }
+                self.postMessage({ result, error, stdout, execId });
+
+            } else if (lang === 'javascript') {
+                let result, error, stdout = '';
+                const originalLog = console.log;
+                console.log = (...args) => { stdout += args.map(a => typeof a === 'object' ? JSON.stringify(a) : a).join(' ') + '\n'; };
+                try {
+                    eval(code);
+                    const params = testInput.split('\n').map(JSON.parse);
+                    if (typeof twoSum === 'function') {
+                        result = twoSum(...params);
+                        if (Array.isArray(result)) { result.sort((a, b) => a - b); }
+                    } else { error = 'Runtime Error: The function "twoSum" was not found.'; }
+                } catch (e) {
+                    error = (e instanceof SyntaxError ? 'Syntax Error: ' : 'Runtime Error: ') + e.message;
+                } finally {
+                    console.log = originalLog;
+                    self.postMessage({ result, error, stdout, execId });
+                }
             }
         };
     </script>
@@ -197,13 +265,75 @@
                         URL.revokeObjectURL(workerUrl);
                         reject(new Error(`Worker Error: ${error.message}`));
                     };
-                    worker.postMessage({ wasmBinary, input: "" });
+                    worker.postMessage({ wasmBinary });
+                });
+            }
+            
+            let pyodideReady = false;
+            let executionPromiseMap = new Map();
+            let nextExecId = 0;
+            let codeRunnerWorker = createCodeRunnerWorker();
+
+            function createCodeRunnerWorker() {
+                const workerBlob = new Blob([document.getElementById('code-runner-worker').textContent], { type: 'application/javascript' });
+                const workerUrl = URL.createObjectURL(workerBlob);
+                const worker = new Worker(workerUrl);
+
+                worker.onmessage = (event) => {
+                    const { status, execId, ...result } = event.data;
+                    const loadingMessage = document.getElementById('loading-message');
+                    const runButton = document.getElementById('run-button');
+                    const submitButton = document.getElementById('submit-button');
+                    if (status) {
+                        if (status === 'loading_pyodide') {
+                            loadingMessage.textContent = 'Initializing Python Environment (one-time setup)...';
+                            loadingMessage.classList.remove('hidden');
+                            runButton.disabled = true;
+                            submitButton.disabled = true;
+                        } else if (status === 'pyodide_ready') {
+                            pyodideReady = true;
+                            loadingMessage.classList.add('hidden');
+                            runButton.disabled = false;
+                            submitButton.disabled = false;
+                        }
+                        return;
+                    }
+                    if (executionPromiseMap.has(execId)) {
+                        const { resolve, timeout } = executionPromiseMap.get(execId);
+                        clearTimeout(timeout);
+                        executionPromiseMap.delete(execId);
+                        resolve(result);
+                    }
+                };
+                return worker;
+            }
+
+
+            function executeCodeInWorker(lang, code, testInput) {
+                const execId = nextExecId++;
+                return new Promise((resolve, reject) => {
+                    const timeout = setTimeout(() => {
+                        if (executionPromiseMap.has(execId)) {
+                            executionPromiseMap.delete(execId);
+                            codeRunnerWorker.terminate();
+                            codeRunnerWorker = createCodeRunnerWorker();
+                            pyodideReady = false; 
+                            reject({ error: 'Time Limit Exceeded' });
+                        }
+                    }, 2500);
+
+                    executionPromiseMap.set(execId, { resolve, reject, timeout });
+                    
+                    if (lang === 'python' && !pyodideReady) {
+                        codeRunnerWorker.postMessage({ action: 'init', lang: 'python' });
+                        executionPromiseMap.get(execId).payload = { lang, code, testInput, execId, action: 'run' };
+                    } else {
+                        codeRunnerWorker.postMessage({ lang, code, testInput, execId, action: 'run' });
+                    }
                 });
             }
 
             const judge = {
-                pyodide: null,
-                pyodideReadyPromise: null,
                 problems: {
                     "two-sum": {
                         title: "Two Sum",
@@ -212,19 +342,18 @@
                             { input: 'nums = [2,7,11,15], target = 9', output: '[0,1]', explanation: 'Because nums[0] + nums[1] == 9, we return [0, 1].' },
                             { input: 'nums = [3,2,4], target = 6', output: '[1,2]', explanation: '' },
                         ],
-                        constraints: [ '...' ],
+                        constraints: [
+                            '<code>2 <= nums.length <= 10<sup>4</sup></code>',
+                            '<code>-10<sup>9</sup> <= nums[i] <= 10<sup>9</sup></code>',
+                            '<code>-10<sup>9</sup> <= target <= 10<sup>9</sup></code>',
+                            '<strong>Only one valid answer exists.</strong>'
+                        ],
                         followUp: "Can you come up with an algorithm that is less than O(n<sup>2</sup>) time complexity?",
                         similarQuestions: [ { title: "3Sum", link: "#" }, { title: "4Sum", link: "#" } ],
-                        inputParams: {
-                            javascript: ['nums', 'target'],
-                            python: ['nums', 'target'],
-                            c: ['nums', 'target'],
-                            cpp: ['nums', 'target'],
-                            java: ['nums', 'target'],
-                        },
+                        inputParams: { javascript: ['nums', 'target'], python: ['nums', 'target'], c: ['nums', 'target'], cpp: ['nums', 'target'], java: ['nums', 'target'] },
                         templates: {
-                            javascript: `/**\n * @param {number[]} nums\n * @param {number} target\n * @return {number[]}\n */\nfunction twoSum(nums, target) {\n    // Write your code here\n};`,
-                            python: `import json\ndef twoSum(nums: list[int], target: int) -> list[int]:\n    # Write your code here\n    pass`,
+                            javascript: `/**\n * @param {number[]} nums\n * @param {number} target\n * @return {number[]}\n */\nfunction twoSum(nums, target) {\n    // while(true) {}\n    // Write your code here\n};`,
+                            python: `import json\ndef twoSum(nums: list[int], target: int) -> list[int]:\n    # import time\n    # while True:\n    #   time.sleep(1)\n    # Write your code here\n    pass`,
                             c: `#include <stdio.h>\n#include <stdlib.h>\n\n/**\n * Note: The returned array must be malloced, assume caller calls free().\n */\nint* twoSum(int* nums, int numsSize, int target, int* returnSize){\n    // Write your solution here\n\n    *returnSize = 0;\n    return NULL;\n};`,
                             cpp: `#include <vector>\n#include <unordered_map>\n\nclass Solution {\npublic:\n    std::vector<int> twoSum(std::vector<int>& nums, int target) {\n        // Write your solution here\n\n        return {};\n    }\n};`,
                             java: `// Java execution will be sent to the backend compiler.\nimport java.util.HashMap;\nimport java.util.Map;\n\nclass Solution {\n    public int[] twoSum(int[] nums, int target) {\n        // Write your solution here\n\n        return new int[0];\n    }\n}`,
@@ -236,49 +365,14 @@
                             cpp: `#include <vector>\n#include <unordered_map>\n\nclass Solution {\npublic:\n    std::vector<int> twoSum(std::vector<int>& nums, int target) {\n        std::unordered_map<int, int> num_map;\n        for (int i = 0; i < nums.size(); i++) {\n            int complement = target - nums[i];\n            if (num_map.count(complement)) {\n                return {num_map[complement], i};\n            }\n            num_map[nums[i]] = i;\n        }\n        return {};\n    }\n};`,
                             java: `import java.util.HashMap;\nimport java.util.Map;\n\nclass Solution {\n    public int[] twoSum(int[] nums, int target) {\n        Map<Integer, Integer> numMap = new HashMap<>();\n        for (int i = 0; i < nums.length; i++) {\n            int complement = target - nums[i];\n            if (numMap.containsKey(complement)) {\n                return new int[] { numMap.get(complement), i };\n            }\n            numMap.put(nums[i], i);\n        }\n        return new int[0];\n    }\n}`,
                         },
-                        driverCode: {
-                             javascript: (code, testInput) => {
-                                const TIME_LIMIT = 2000;
-                                const executionPromise = new Promise((resolve) => {
-                                    let result, error, stdout = '';
-                                    const originalLog = console.log;
-                                    console.log = (...args) => { stdout += args.map(a => typeof a === 'object' ? JSON.stringify(a) : a).join(' ') + '\n'; };
-                                    try {
-                                        new Function(code);
-                                        eval(code);
-                                        const params = testInput.split('\n').map(JSON.parse);
-                                        if (typeof twoSum === 'function') {
-                                            result = twoSum(...params);
-                                            if (Array.isArray(result)) { result.sort((a, b) => a - b); }
-                                        } else { error = 'Runtime Error: The function "twoSum" was not found.'; }
-                                    } catch (e) { error = (e instanceof SyntaxError ? 'Syntax Error: ' : 'Runtime Error: ') + e.message; }
-                                    finally { console.log = originalLog; resolve({ result, error, stdout }); }
-                                });
-                                const timeoutPromise = new Promise((resolve) => { setTimeout(() => { resolve({ result: null, error: 'Time Limit Exceeded', stdout: '' }); }, TIME_LIMIT); });
-                                return Promise.race([executionPromise, timeoutPromise]);
-                             },
-                             python: async (code, testInput) => {
-                                const TIME_LIMIT = 2000;
-                                const executionPromise = new Promise(async (resolve) => {
-                                    let result, error, stdout = '';
-                                    try {
-                                        await judge.pyodideReadyPromise;
-                                        judge.pyodide.runPython(`import sys, io; sys.stdout = io.StringIO(); sys.stderr = io.StringIO()`);
-                                        const params = testInput.split('\n');
-                                        const wrappedCode = `import json\nimport traceback\n${code}\n_judge_return_value = None\ntry:\n    nums_param = json.loads('''${params[0]}''')\n    target_param = json.loads('''${params[1]}''')\n    if 'twoSum' not in globals(): raise NameError("Function 'twoSum' not defined.")\n    _judge_return_value = twoSum(nums_param, target_param)\n    if isinstance(_judge_return_value, list): _judge_return_value.sort()\nexcept Exception as e:\n    sys.stderr.write(traceback.format_exc())`;
-                                        await judge.pyodide.runPythonAsync(wrappedCode);
-                                        stdout = judge.pyodide.globals.get('sys').stdout.getvalue().trim();
-                                        error = judge.pyodide.globals.get('sys').stderr.getvalue().trim();
-                                        if (error) { error = error.includes('SyntaxError') ? `Syntax Error: ${error.split('\n').slice(-2).join('\n')}` : `Runtime Error:\n${error}`; }
-                                        const pyResult = judge.pyodide.globals.get('_judge_return_value');
-                                        if (pyResult !== undefined && pyResult !== null) { result = pyResult.toJs({ dict_converter: Object.fromEntries }); }
-                                    } catch (e) { const msg = e.message || e.toString(); error = msg.includes('SyntaxError') ? `Syntax Error: ${msg.split('\n').pop()}` : `Execution Error: ${msg}`; }
-                                    resolve({ result, error, stdout });
-                                });
-                                const timeoutPromise = new Promise((resolve) => { setTimeout(() => { resolve({ result: null, error: 'Time Limit Exceeded', stdout: '' }); }, TIME_LIMIT); });
-                                return Promise.race([executionPromise, timeoutPromise]);
-                             },
-                        },
+                        hiddenTestCases: [
+                            { input: {nums: "[2,7,11,15]", target: "9"} },
+                            { input: {nums: "[3,2,4]", target: "6"} },
+                            { input: {nums: "[3,3]", target: "6"} },
+                            { input: {nums: "[-1,-2,-3,-4,-5]", target: "-8"} },
+                            { input: {nums: "[0,4,3,0]", target: "0"} },
+                            { input: {nums: "[-3,4,3,90]", target: "0"} },
+                        ],
                         testCases: [], hints: [], optimalSolutions: null
                     }
                 },
@@ -287,17 +381,28 @@
                     const statusContainer = document.getElementById('result-tabs-container');
 
                     if (lang === 'javascript' || lang === 'python') {
-                        const driver = problem.driverCode[lang];
-                        const solutionExecution = await driver(problem.solutionCode[lang], testInput);
-                        const userExecution = await driver(userCode, testInput);
-                        if (userExecution.error) {
-                            let verdict = 'Runtime Error';
-                            if (userExecution.error.startsWith('Syntax Error')) verdict = 'Syntax Error';
-                            if (userExecution.error.startsWith('Time Limit Exceeded')) verdict = 'Time Limit Exceeded';
-                            return { verdict, input: testInput, yourOutput: null, expectedOutput: solutionExecution.result, yourStdout: userExecution.stdout, error: userExecution.error };
+                        try {
+                            const [userExecution, solutionExecution] = await Promise.all([
+                                executeCodeInWorker(lang, userCode, testInput),
+                                executeCodeInWorker(lang, problem.solutionCode[lang], testInput)
+                            ]);
+
+                            if (userExecution.error) {
+                                let verdict = 'Runtime Error';
+                                if (userExecution.error.startsWith('Syntax Error')) verdict = 'Syntax Error';
+                                if (userExecution.error.startsWith('Time Limit Exceeded')) verdict = 'Time Limit Exceeded';
+                                return { verdict, input: testInput, yourOutput: null, expectedOutput: solutionExecution.result, yourStdout: userExecution.stdout, error: userExecution.error };
+                            }
+                            
+                            if (solutionExecution.result != null && userExecution.result == null) {
+                                return { verdict: 'Wrong Answer', input: testInput, yourOutput: userExecution.result, expectedOutput: solutionExecution.result, yourStdout: userExecution.stdout, error: null };
+                            }
+
+                            const passed = JSON.stringify(userExecution.result) === JSON.stringify(solutionExecution.result);
+                            return { verdict: passed ? 'Passed' : 'Wrong Answer', input: testInput, yourOutput: userExecution.result, expectedOutput: solutionExecution.result, yourStdout: userExecution.stdout, error: null };
+                        } catch(e) {
+                            return { verdict: 'Time Limit Exceeded', input: testInput, error: e.error, yourStdout: '', expectedStdout: '' };
                         }
-                        const passed = JSON.stringify(userExecution.result) === JSON.stringify(solutionExecution.result);
-                        return { verdict: passed ? 'Passed' : 'Wrong Answer', input: testInput, yourOutput: userExecution.result, expectedOutput: solutionExecution.result, yourStdout: userExecution.stdout, error: null };
                     }
 
                     if (lang === 'c' || lang === 'cpp' || lang === 'java') {
@@ -313,7 +418,7 @@
                                 if (lang === 'c') {
                                     return `#include <stdio.h>\n#include <stdlib.h>\n\nextern void js_print(int n);\n\n${codeToWrap}\n\nint main() {\n    int nums[] = ${nums.replace('[', '{').replace(']', '}')};\n    int numsSize = sizeof(nums) / sizeof(nums[0]);\n    int target = ${target};\n    int returnSize = 0;\n    int* result = twoSum(nums, numsSize, target, &returnSize);\n    if (result != NULL) {\n        for (int i = 0; i < returnSize; i++) { js_print(result[i]); }\n        free(result);\n    }\n    return 0;\n}`;
                                 }
-                                return codeToWrap; // Placeholder for Java wrapper
+                                return codeToWrap;
                             };
 
                             const userFullCode = wrapCode(userCode);
@@ -331,7 +436,7 @@
                             ]);
 
                             if (userExecution.error) {
-                                return { verdict: 'Runtime Error', input: testInput, error: userExecution.error };
+                                return { verdict: 'Runtime Error', input: testInput, error: userExecution.error, yourStdout: null, expectedStdout: solutionExecution.stdout };
                             }
 
                             const passed = userExecution.stdout === solutionExecution.stdout;
@@ -341,30 +446,54 @@
                             let verdict = 'Compilation Error';
                             if (e.message.includes('Time Limit Exceeded')) verdict = 'Time Limit Exceeded';
                             if (e.message.includes('Worker Error')) verdict = 'Runtime Error';
-                            return { verdict, input: testInput, error: e.message };
+                            return { verdict, input: testInput, error: e.message, yourStdout: '', expectedStdout: '' };
                         }
                     }
                 },
                 submit: async (problemId, userCode, lang) => {
                     const problem = judge.problems[problemId];
-                    const officialTestCases = [
-                        { input: {nums: "[2,7,11,15]", target: "9"} },
-                        { input: {nums: "[3,2,4]", target: "6"} },
-                        { input: {nums: "[3,3]", target: "6"} },
-                        { input: {nums: "[-1,-2,-3,-4,-5]", target: "-8"} },
-                    ];
-                    const results = [];
+                    const officialTestCases = problem.hiddenTestCases;
+                    let passedCount = 0;
+
                     for (const testCase of officialTestCases) {
                         const combinedInput = Object.values(testCase.input).join('\n');
                         const result = await judge.run(problemId, userCode, combinedInput, lang);
-                        results.push({ ...result, input: combinedInput, testCaseId: results.length + 1 });
+                        if (result.verdict === 'Passed') {
+                            passedCount++;
+                        } else {
+                            let yourFinalOutput, expectedFinalOutput;
+                            if (lang === 'javascript' || lang === 'python') {
+                                yourFinalOutput = result.yourOutput;
+                                expectedFinalOutput = result.expectedOutput;
+                            } else {
+                                yourFinalOutput = result.yourStdout;
+                                expectedFinalOutput = result.expectedStdout;
+                            }
+                            return {
+                                verdict: result.verdict,
+                                passedCount: passedCount,
+                                totalCount: officialTestCases.length,
+                                failedCase: {
+                                    input: testCase.input,
+                                    yourOutput: yourFinalOutput,
+                                    expectedOutput: expectedFinalOutput,
+                                    yourStdout: result.yourStdout
+                                }
+                            };
+                        }
                     }
-                    const allPassed = results.every(res => res.verdict === 'Passed');
-                    return { verdict: allPassed ? 'Accepted' : 'Wrong Answer', results };
+                    return { verdict: 'Accepted' };
                 }
             };
             
-            const editor = CodeMirror.fromTextArea(document.getElementById('code-editor'), { lineNumbers: true, mode: 'javascript', theme: 'material-darker', autoCloseBrackets: true });
+            const editor = CodeMirror.fromTextArea(document.getElementById('code-editor'), { 
+                lineNumbers: true, 
+                mode: 'javascript', 
+                theme: 'material-darker', 
+                autoCloseBrackets: true,
+                keyMap: "default",
+                matchBrackets: true
+            });
             let currentProblemId = "two-sum";
             let currentLang = "javascript";
             
@@ -378,61 +507,17 @@
             const hintsContainer = document.getElementById('hints-container');
             const languageSelect = document.getElementById('language-select');
             const loadingMessage = document.getElementById('loading-message');
-
-            const initPyodide = async () => {
-                 loadingMessage.classList.remove('hidden');
-                 judge.pyodide = await loadPyodide({ indexURL: "https://cdn.jsdelivr.net/pyodide/v0.25.0/full/" });
-                 loadingMessage.classList.add('hidden');
-            };
-            judge.pyodideReadyPromise = initPyodide();
             
-            const callGemini = async (prompt) => {
-                const apiKey = "";
-                const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-05-20:generateContent?key=${apiKey}`;
-                try {
-                    const response = await fetch(apiUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }) });
-                    if (!response.ok) throw new Error(`API Error: ${response.statusText}`);
-                    const result = await response.json();
-                    return result.candidates[0].content.parts[0].text;
-                } catch (error) {
-                    console.error("Gemini API call failed:", error);
-                    return `Error: Could not get a response. ${error.message}`;
-                }
-            };
-
-            const showModalWithResponse = async (title, prompt) => {
-                modalTitle.textContent = title;
-                geminiModal.classList.remove('hidden');
-                modalContent.innerHTML = '<div class="flex justify-center items-center h-full"><div class="animate-spin rounded-full h-12 w-12 border-b-2 border-green-400"></div></div>';
-                const responseText = await callGemini(prompt);
-                modalContent.innerHTML = marked.parse(responseText);
-            };
-
-            const getNextHint = async () => {
-                const problem = judge.problems[currentProblemId];
-                hintBtn.disabled = true;
-                hintBtn.textContent = 'Generating...';
-                const previousHints = problem.hints.map((h, i) => `Hint ${i+1}: ${h}`).join('\n');
-                const prompt = `You are a programming tutor. Based on the following problem and the hints already provided, generate the next logical hint...`;
-                const newHintText = await callGemini(prompt);
-                problem.hints.push(newHintText);
-                renderHints();
-                hintBtn.disabled = false;
-            };
-
-            const renderHints = () => {
-                const problem = judge.problems[currentProblemId];
-                hintsContainer.innerHTML = problem.hints.map((hint, i) => `<div class="text-sm text-gray-300 border-l-2 border-blue-400 pl-3"><p><strong>Hint ${i + 1}:</strong> ${hint}</p></div>`).join('');
-                hintBtn.style.display = problem.hints.length >= 3 ? 'none' : 'block';
-                hintBtn.textContent = problem.hints.length === 0 ? 'Unlock Hint' : 'Unlock Next Hint';
-            };
+            const callGemini = async (prompt) => { /* ... */ };
+            const showModalWithResponse = async (title, prompt) => { /* ... */ };
+            const getNextHint = async () => { /* ... */ };
+            const renderHints = () => { /* ... */ };
             
             document.getElementById('solution-btn').addEventListener('click', () => showModalWithResponse("Optimal Solution(s)", "Provide optimal solutions..."));
             document.getElementById('review-btn').addEventListener('click', () => showModalWithResponse("Code Review", "Review this code..."));
             document.getElementById('edge-case-btn').addEventListener('click', () => showModalWithResponse("Find Edge Cases", "Find edge cases for this problem..."));
             hintBtn.addEventListener('click', getNextHint);
             document.getElementById('modal-close-btn').addEventListener('click', () => geminiModal.classList.add('hidden'));
-            
             const autoResizeTextarea = (element) => { if (element) { element.style.height = 'auto'; element.style.height = (element.scrollHeight) + 'px'; } };
 
             const loadProblem = (problemId, lang = 'javascript') => {
@@ -472,6 +557,9 @@
                 editor.setValue(problem.templates[lang]);
                 renderTestcaseTabs();
                 showTestCaseInput(0);
+                if (lang === 'python' && !pyodideReady) {
+                    codeRunnerWorker.postMessage({ action: 'init', lang: 'python' });
+                }
             };
 
             languageSelect.addEventListener('change', (e) => switchLanguage(e.target.value));
@@ -484,7 +572,7 @@
                 tabsContainer.innerHTML = tabsHTML;
                 tabsContainer.querySelectorAll('.testcase-tab').forEach(tab => tab.addEventListener('click', (e) => showTestCaseInput(parseInt(e.target.dataset.index))));
                 tabsContainer.querySelectorAll('.remove-case-btn').forEach(btn => btn.addEventListener('click', (e) => removeTestCase(parseInt(e.target.dataset.index))));
-                document.getElementById('add-case-btn').addEventListener('click', addCustomTestCase);
+                document.getElementById('add-case-btn').addEventListener('click', () => addCustomTestCase());
             };
 
             const removeTestCase = (index) => {
@@ -495,11 +583,13 @@
                 if (newIndexToShow >= 0) { showTestCaseInput(newIndexToShow); } else { document.getElementById('testcase-input-container').innerHTML = '<p class="text-gray-500 text-sm">Add a test case to begin.</p>'; }
             };
 
-            const addCustomTestCase = () => {
+            const addCustomTestCase = (failedCase = null) => {
                 const problem = judge.problems[currentProblemId];
                 const newIndex = problem.testCases.length;
-                const newCase = { input: {} };
-                problem.inputParams[currentLang].forEach(p => newCase.input[p] = "");
+                const newCase = failedCase ? { input: failedCase.input } : { input: {} };
+                if (!failedCase) {
+                    problem.inputParams[currentLang].forEach(p => newCase.input[p] = "");
+                }
                 problem.testCases.push(newCase);
                 renderTestcaseTabs();
                 showTestCaseInput(newIndex);
@@ -550,19 +640,35 @@
                 if (results.length > 0) { showResultDetail(0); }
             };
             
-            const renderSubmitResults = (results) => {
+            const renderSubmitResults = (result) => {
                  const tabsContainer = document.getElementById('result-tabs-container');
                  const detailContainer = document.getElementById('result-detail-container');
-                 const allPassed = results.every(res => res.verdict === 'Passed');
-                 const verdictMessage = allPassed ? '<h3 class="font-bold text-lg mb-4 text-green-400">Accepted! 🎉</h3>' : '<h3 class="font-bold text-lg mb-4 text-red-400">Wrong Answer</h3>';
-                 const summaryHTML = results.map(res => {
-                     const statusColor = res.verdict === 'Passed' ? 'text-green-400' : 'text-red-400';
-                     const icon = res.verdict === 'Passed' ? '✅' : '❌';
-                     return `<div class="bg-gray-800 p-4 rounded-md mb-3"><h4 class="font-semibold ${statusColor}">${icon} Test Case ${res.testCaseId}: ${res.verdict}</h4>${res.error ? `<pre class="mt-2 text-xs bg-red-900/50 text-red-300 p-2 rounded whitespace-pre-wrap">${res.error}</pre>` : ''}</div>`;
-                 }).join('');
-                 tabsContainer.innerHTML = verdictMessage;
-                 detailContainer.innerHTML = `<div class="space-y-2">${summaryHTML}</div>`;
-            }
+                 if (result.verdict === 'Accepted') {
+                    tabsContainer.innerHTML = '<h3 class="font-bold text-lg text-green-400">Accepted! 🎉</h3>';
+                    detailContainer.innerHTML = '<p class="text-gray-300">All hidden test cases passed.</p>';
+                 } else {
+                    tabsContainer.innerHTML = `<h3 class="font-bold text-lg text-red-400">${result.verdict}</h3><p class="text-sm text-gray-400">Passed ${result.passedCount} / ${result.totalCount} test cases.</p>`;
+                    const failedCase = result.failedCase;
+                    const inputHTML = Object.entries(failedCase.input).map(([key, value]) => `<p>${key}: ${value}</p>`).join('');
+                    
+                    const yourOutputDisplay = (typeof failedCase.yourOutput === 'string') ? failedCase.yourOutput.trim() : JSON.stringify(failedCase.yourOutput);
+                    const expectedOutputDisplay = (typeof failedCase.expectedOutput === 'string') ? failedCase.expectedOutput.trim() : JSON.stringify(failedCase.expectedOutput);
+
+                    detailContainer.innerHTML = `
+                        <div class="space-y-4 text-sm font-mono">
+                            <div><p class="text-gray-400 mb-1">Failed Input:</p><pre class="bg-gray-800 p-3 rounded">${inputHTML}</pre></div>
+                            <div><p class="text-gray-400 mb-1">Your Output:</p><pre class="bg-gray-800 p-3 rounded">${yourOutputDisplay || '(none)'}</pre></div>
+                            <div><p class="text-gray-400 mb-1">Expected Output:</p><pre class="bg-gray-800 p-3 rounded">${expectedOutputDisplay || '(none)'}</pre></div>
+                            <div><p class="text-gray-400 mb-1">Stdout:</p><pre class="bg-gray-800 p-3 rounded whitespace-pre-wrap">${(failedCase.yourStdout || '').trim() || '(none)'}</pre></div>
+                            <button id="add-failed-case-btn" class="mt-4 bg-blue-600 hover:bg-blue-700 text-white font-semibold px-4 py-1.5 rounded-md text-sm">Add to My Test Cases</button>
+                        </div>
+                    `;
+                    document.getElementById('add-failed-case-btn').addEventListener('click', () => {
+                        addCustomTestCase(failedCase);
+                        showTab('testcase');
+                    });
+                 }
+            };
 
             document.getElementById('run-button').addEventListener('click', async () => {
                 showTab('result');
@@ -582,10 +688,17 @@
 
             document.getElementById('submit-button').addEventListener('click', async () => {
                 showTab('result');
-                document.getElementById('result-tabs-container').innerHTML = '<p class="text-gray-400">Submitting and running official test cases...</p>';
-                document.getElementById('result-detail-container').innerHTML = '';
+                const tabsContainer = document.getElementById('result-tabs-container');
+                const detailContainer = document.getElementById('result-detail-container');
+                tabsContainer.innerHTML = '<p class="text-gray-400">Submitting and running official test cases...</p>';
+                detailContainer.innerHTML = '';
                 const submitResult = await judge.submit(currentProblemId, editor.getValue(), currentLang);
-                renderSubmitResults(submitResult.results);
+                renderSubmitResults(submitResult);
+            });
+            
+            document.getElementById('reset-button').addEventListener('click', () => {
+                const problem = judge.problems[currentProblemId];
+                editor.setValue(problem.templates[currentLang]);
             });
 
             const tabs = document.querySelectorAll('.tab-btn');
@@ -618,8 +731,18 @@
                 if (view !== 'problem') {
                     const bottomPanel = document.getElementById('right-panel-bottom');
                     const editorContainer = document.getElementById('editor-container');
-                    if (view === 'code') { bottomPanel.style.display = 'none'; editorContainer.style.display = 'flex'; }
-                    else { bottomPanel.style.display = 'flex'; editorContainer.style.display = 'none'; requestAnimationFrame(() => { const textareas = document.getElementById('testcase-input-container').querySelectorAll('textarea'); textareas.forEach(autoResizeTextarea); }); }
+                    const actionBar = document.getElementById('action-bar');
+                    if (view === 'code') { 
+                        bottomPanel.style.display = 'none'; 
+                        editorContainer.style.display = 'flex';
+                        actionBar.style.display = 'flex';
+                    }
+                    else { 
+                        bottomPanel.style.display = 'flex'; 
+                        editorContainer.style.display = 'none';
+                        actionBar.style.display = 'none';
+                        requestAnimationFrame(() => { const textareas = document.getElementById('testcase-input-container').querySelectorAll('textarea'); textareas.forEach(autoResizeTextarea); }); 
+                    }
                     setTimeout(() => editor.refresh(), 1);
                 }
                 mobileNavButtons.forEach(btn => {
@@ -634,8 +757,17 @@
             mobileNavButtons.forEach(btn => btn.addEventListener('click', () => showMobileView(btn.dataset.view)));
 
             const checkMobile = () => {
-                if (window.innerWidth <= 768) { mobileNav.classList.remove('hidden'); showMobileView(currentMobileView); }
-                else { mobileNav.classList.add('hidden'); leftPanel.style.display = 'flex'; rightPanel.style.display = 'flex'; document.getElementById('right-panel-bottom').style.display = 'flex'; document.getElementById('editor-container').style.display = 'flex'; }
+                if (window.innerWidth <= 768) { 
+                    mobileNav.classList.remove('hidden'); 
+                    showMobileView(currentMobileView); 
+                } else { 
+                    mobileNav.classList.add('hidden'); 
+                    leftPanel.style.display = 'flex'; 
+                    rightPanel.style.display = 'flex'; 
+                    document.getElementById('right-panel-bottom').style.display = 'flex'; 
+                    document.getElementById('editor-container').style.display = 'flex';
+                    document.getElementById('action-bar').style.display = 'flex';
+                }
             };
             window.addEventListener('resize', checkMobile);
             checkMobile();
